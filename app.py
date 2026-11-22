@@ -84,7 +84,7 @@ def main():
             st.markdown('<div class="panel-title">Wgraj nagranie ze spotkania</div>', unsafe_allow_html=True)
             st.markdown('<div class="panel-subtitle">Wybierz plik audio z dysku. System automatycznie przygotuje ścieżki sygnału w tle, zachowując oryginał do odsłuchu.</div>', unsafe_allow_html=True)
             
-            uploaded_file = st.file_uploader("Wybierz plik audio (MP3, WAV, M4A)", type=['mp3', 'wav', 'm4a'], label_visibility="collapsed")
+            uploaded_file = st.file_uploader("Wybierz plik audio (MP3, WAV, M4A)", type=['mp3', 'wav', 'm4a'], label_visibility="collapsed", max_upload_size=2048)
 
             if uploaded_file:
                 current_file_id = f"{uploaded_file.name}_{uploaded_file.size}_v6"
