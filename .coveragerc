@@ -1,2 +1,4 @@
 [run]
-omit = app.py
+omit =
+    app.py
+    evaluate_metrics.py

@@ -6,10 +6,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 def generate_summary(combined_script, summary_style="Biznesowy", custom_instructions="", language="Polski"):
-    """
-    Generuje wyczerpujące podsumowanie transkrypcji przy użyciu LLM (Groq).
-    Dostosowuje stopień szczegółowości do długości nagrania oraz wybranego języka (Polski / Angielski).
-    """
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         st.error("Brak klucza GROQ_API_KEY w pliku .env!")

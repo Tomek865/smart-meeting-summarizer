@@ -21,12 +21,12 @@ sys.modules['pyannote'] = MagicMock()
 sys.modules['pyannote.audio'] = MagicMock()
 sys.modules['faster_whisper'] = MagicMock()
 
-from export_utils import generate_txt_report, generate_pdf_report, clean_txt_summary, format_pdf_line
+from export_utils import generate_txt_report, generate_pdf_report, clean_txt_summary, format_pdf_line, _get_labels
 from summarization import generate_summary
-from visualization import plot_diarization_waveform, plot_speaker_share_pie_chart
-from diarization import diarize_audio
-from audio_processing import prepare_dual_audio
-from transcription import transcribe_full_audio, transcribe_chunk
+from visualization import plot_diarization_waveform, plot_speaker_share_pie_chart, get_speaker_colors
+from diarization import diarize_audio, load_diarization_model, format_time
+from audio_processing import prepare_dual_audio, fast_normalize, fast_compress_dynamic_range, bandpass_filter
+from transcription import transcribe_full_audio, transcribe_chunk, load_whisper_model
 from synchronization import build_synchronized_transcript
 
 # --- DANE TESTOWE (FIXTURES) ---
@@ -307,3 +307,327 @@ def test_build_synchronized_transcript_multiple_speakers():
     assert result[0]["text"] == "Dzień dobry wszystkim."
     assert result[1]["speaker"] == "SPEAKER_01"
     assert result[1]["text"] == "Witam serdecznie."
+
+# --- 8. TESTY DSP I PRZETWARZANIA AUDIO (EDGE CASES) ---
+
+def test_fast_normalize_empty_and_zeros():
+    empty_res = fast_normalize(np.array([]))
+    assert len(empty_res) == 0
+    zeros_res = fast_normalize(np.zeros(5))
+    assert np.all(zeros_res == 0)
+    norm = fast_normalize(np.array([-2.0, 1.0, 0.5]))
+    np.testing.assert_allclose(norm, [-1.0, 0.5, 0.25])
+
+def test_fast_compress_dynamic_range():
+    arr = np.array([-1.0, 0.0, 1.0])
+    comp = fast_compress_dynamic_range(arr, ratio=2.0)
+    assert np.max(np.abs(comp)) <= 1.0
+    assert comp[1] == 0.0
+
+def test_bandpass_filter():
+    fs = 16000
+    t = np.linspace(0, 0.05, int(fs * 0.05), endpoint=False)
+    sig = np.sin(2 * np.pi * 500 * t)
+    filtered = bandpass_filter(sig, lowcut=80.0, highcut=7500.0, fs=fs)
+    assert len(filtered) == len(sig)
+
+# --- 9. ROZSZERZONE TESTY DIARYZACJI ---
+
+def test_format_time_diarization():
+    assert format_time(0) == "00:00"
+    assert format_time(65) == "01:05"
+    assert format_time(3665) == "61:05"
+
+def test_load_diarization_model_missing_token():
+    with patch.dict('os.environ', {}, clear=True), patch('streamlit.error') as mock_err:
+        res = load_diarization_model.__wrapped__()
+        assert res is None
+        assert mock_err.called
+
+def test_load_diarization_model_success():
+    with patch.dict('os.environ', {'HF_TOKEN': 'mock_token'}), patch('diarization.Pipeline.from_pretrained') as mock_factory:
+        mock_pipe = MagicMock()
+        mock_pipe.parameters.return_value = {
+            'clustering': {'threshold': 0.5, 'min_cluster_size': 10},
+            'segmentation': {'min_duration_off': 0.5}
+        }
+        mock_factory.return_value = mock_pipe
+        res = load_diarization_model.__wrapped__()
+        assert res is not None
+        assert mock_pipe.parameters.return_value['clustering']['threshold'] == 0.74
+
+def test_diarize_audio_empty_result():
+    mock_pipeline = MagicMock()
+    mock_pipeline.return_value.speaker_diarization.itertracks.return_value = []
+    with patch('diarization.sf.read', return_value=(np.zeros(16000, dtype=np.float32), 16000)):
+        res = diarize_audio("dummy.wav", mock_pipeline)
+        assert res == []
+
+def test_diarize_audio_stereo_to_mono():
+    mock_pipeline = MagicMock()
+    class MockSeg:
+        def __init__(self, s, e):
+            self.start = s
+            self.end = e
+    mock_pipeline.return_value.speaker_diarization.itertracks.return_value = [
+        (MockSeg(0.0, 1.0), None, "SPK")
+    ]
+    with patch('diarization.sf.read', return_value=(np.zeros((16000, 2), dtype=np.float32), 16000)):
+        res = diarize_audio("dummy.wav", mock_pipeline)
+        assert len(res) == 1
+        assert res[0]["speaker"] == "SPEAKER_00"
+
+def test_diarize_audio_gap_bridging_peak_closer_to_prev():
+    sr = 16000
+    audio = np.zeros(sr * 4, dtype=np.float32)
+    audio[int(1.2 * sr):int(1.3 * sr)] = 0.2
+    class MockSeg:
+        def __init__(self, s, e):
+            self.start = s
+            self.end = e
+    mock_pipeline = MagicMock()
+    mock_pipeline.return_value.speaker_diarization.itertracks.return_value = [
+        (MockSeg(0.0, 1.0), None, 'A'),
+        (MockSeg(2.0, 3.0), None, 'B')
+    ]
+    with patch('diarization.sf.read', return_value=(audio, sr)):
+        res = diarize_audio("dummy.wav", mock_pipeline)
+        assert len(res) == 2
+        assert res[0]["end"] > 1.2
+
+def test_diarize_audio_gap_bridging_peak_closer_to_next():
+    sr = 16000
+    audio = np.zeros(sr * 4, dtype=np.float32)
+    audio[int(1.7 * sr):int(1.8 * sr)] = 0.2
+    class MockSeg:
+        def __init__(self, s, e):
+            self.start = s
+            self.end = e
+    mock_pipeline = MagicMock()
+    mock_pipeline.return_value.speaker_diarization.itertracks.return_value = [
+        (MockSeg(0.0, 1.0), None, 'A'),
+        (MockSeg(2.0, 3.0), None, 'B')
+    ]
+    with patch('diarization.sf.read', return_value=(audio, sr)):
+        res = diarize_audio("dummy.wav", mock_pipeline)
+        assert len(res) == 2
+        assert res[1]["start"] < 2.0
+
+def test_diarize_audio_gap_low_energy_no_bridging():
+    sr = 16000
+    audio = np.zeros(sr * 4, dtype=np.float32)
+    class MockSeg:
+        def __init__(self, s, e):
+            self.start = s
+            self.end = e
+    mock_pipeline = MagicMock()
+    mock_pipeline.return_value.speaker_diarization.itertracks.return_value = [
+        (MockSeg(0.0, 1.0), None, 'A'),
+        (MockSeg(2.0, 3.0), None, 'B')
+    ]
+    with patch('diarization.sf.read', return_value=(audio, sr)):
+        res = diarize_audio("dummy.wav", mock_pipeline)
+        assert res[0]["end"] == 1.0
+        assert res[1]["start"] == 2.0
+
+# --- 10. ROZSZERZONE TESTY TRANSKRYPCJI ---
+
+def test_load_whisper_model():
+    with patch('transcription.torch.cuda.is_available', return_value=True), \
+         patch('transcription.torch.cuda.get_device_name', return_value="NVIDIA GeForce RTX 5060 Ti"), \
+         patch('transcription.WhisperModel') as mock_wm:
+        res = load_whisper_model.__wrapped__()
+        assert res == mock_wm.return_value
+        mock_wm.assert_called_once_with(
+            "medium",
+            device="cuda",
+            compute_type="float16",
+            num_workers=1
+        )
+
+def test_load_whisper_model_cpu_fallback():
+    with patch('transcription.torch.cuda.is_available', return_value=False), \
+         patch('transcription.WhisperModel') as mock_wm:
+        res = load_whisper_model.__wrapped__()
+        assert res == mock_wm.return_value
+        mock_wm.assert_called_once_with(
+            "medium",
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=8,
+            num_workers=2
+        )
+
+def test_transcribe_full_audio_invalid_timestamps_fallback():
+    mock_model = MagicMock()
+    mock_seg = MagicMock()
+    mock_seg.start = "invalid_start"
+    mock_seg.end = None
+    mock_seg.text = "Poprawny tekst."
+    mock_model.transcribe.return_value = ([mock_seg], None)
+    res = transcribe_full_audio("dummy.wav", mock_model)
+    assert len(res) == 1
+    assert res[0]["start"] == 0.0
+    assert res[0]["end"] == 0.0
+
+def test_transcribe_full_audio_skips_empty_text():
+    mock_model = MagicMock()
+    s1 = MagicMock(); s1.start, s1.end, s1.text = 0.0, 1.0, "   "
+    s2 = MagicMock(); s2.start, s2.end, s2.text = 1.0, 2.0, ""
+    s3 = MagicMock(); s3.start, s3.end, s3.text = 2.0, 3.0, "Wypowiedź"
+    mock_model.transcribe.return_value = ([s1, s2, s3], None)
+    res = transcribe_full_audio("dummy.wav", mock_model)
+    assert len(res) == 1
+    assert res[0]["text"] == "Wypowiedź"
+
+# --- 11. ROZSZERZONE TESTY SYNCHRONIZACJI (LATE FUSION) ---
+
+def test_build_synchronized_transcript_empty_whisper():
+    mock_whisper = MagicMock()
+    mock_whisper.transcribe.return_value = ([], None)
+    res = build_synchronized_transcript("dummy.wav", [{"start": 0, "end": 1, "speaker": "A"}], mock_whisper)
+    assert res == []
+
+def test_build_synchronized_transcript_empty_diarization_fallback():
+    mock_whisper = MagicMock()
+    s = MagicMock(); s.start, s.end, s.text = 0.0, 2.0, "Tekst bez klastrów."
+    mock_whisper.transcribe.return_value = ([s], None)
+    res = build_synchronized_transcript("dummy.wav", [], mock_whisper)
+    assert len(res) == 1
+    assert res[0]["speaker"] == "SPEAKER_00"
+
+def test_build_synchronized_transcript_no_direct_overlap_fallback_nearest():
+    diarization = [{"start": 0.0, "end": 2.0, "speaker": "SPEAKER_00"}]
+    mock_whisper = MagicMock()
+    s = MagicMock(); s.start, s.end, s.text = 5.0, 7.0, "Tekst w pauzie."
+    mock_whisper.transcribe.return_value = ([s], None)
+    res = build_synchronized_transcript("dummy.wav", diarization, mock_whisper)
+    assert len(res) == 1
+    assert res[0]["speaker"] == "SPEAKER_00"
+
+def test_build_synchronized_transcript_gap_exceeds_max_gap():
+    diarization = [{"start": 0.0, "end": 10.0, "speaker": "SPEAKER_00"}]
+    mock_whisper = MagicMock()
+    s1 = MagicMock(); s1.start, s1.end, s1.text = 0.0, 1.0, "Część pierwsza."
+    s2 = MagicMock(); s2.start, s2.end, s2.text = 5.0, 6.0, "Część druga."
+    mock_whisper.transcribe.return_value = ([s1, s2], None)
+    res = build_synchronized_transcript("dummy.wav", diarization, mock_whisper, max_gap=2.0)
+    assert len(res) == 2
+
+# --- 12. ROZSZERZONE TESTY LLM I PODSUMOWAŃ ---
+
+def test_generate_summary_missing_api_key():
+    with patch.dict('os.environ', {}, clear=True), patch('summarization.st.error') as mock_err:
+        res = generate_summary([{"start_str": "00:00", "end_str": "00:05", "speaker": "A", "text": "Tekst"}])
+        assert res is None
+        assert mock_err.called
+
+@patch('summarization.Groq')
+def test_generate_summary_empty_api_result(mock_groq_class):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.return_value.choices[0].message.content = "   "
+    mock_groq_class.return_value = mock_client
+    with patch.dict('os.environ', {'GROQ_API_KEY': 'mock_key'}), patch('summarization.st.error') as mock_err:
+        res = generate_summary([{"start_str": "00:00", "end_str": "00:05", "speaker": "A", "text": "Tekst"}])
+        assert res is None
+        assert mock_err.called
+
+@patch('summarization.Groq')
+def test_generate_summary_api_exception(mock_groq_class):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.side_effect = RuntimeError("Błąd połączenia")
+    mock_groq_class.return_value = mock_client
+    with patch.dict('os.environ', {'GROQ_API_KEY': 'mock_key'}), patch('summarization.st.error') as mock_err:
+        res = generate_summary([{"start_str": "00:00", "end_str": "00:05", "speaker": "A", "text": "Tekst"}])
+        assert res is None
+        assert mock_err.called
+
+@patch('summarization.Groq')
+def test_generate_summary_styles_and_instructions_polish(mock_groq_class):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.return_value.choices[0].message.content = "Sukces"
+    mock_groq_class.return_value = mock_client
+    with patch.dict('os.environ', {'GROQ_API_KEY': 'mock_key'}):
+        script = [{"start_str": "00:00", "end_str": "00:05", "speaker": "A", "text": "Krótka notatka."}]
+        generate_summary(script, summary_style="Naukowy / Akademicki", language="Polski")
+        prompt1 = mock_client.chat.completions.create.call_args[1]["messages"][0]["content"]
+        assert "problem badawczy" in prompt1.lower()
+
+        generate_summary(script, summary_style="Luźna notatka (Casual)", language="Polski")
+        prompt2 = mock_client.chat.completions.create.call_args[1]["messages"][0]["content"]
+        assert "o czym dokładnie rozmawiano" in prompt2.lower()
+
+        generate_summary(script, custom_instructions="Priorytet: Budżet", language="Polski")
+        prompt3 = mock_client.chat.completions.create.call_args[1]["messages"][0]["content"]
+        assert "Priorytet: Budżet" in prompt3
+
+@patch('summarization.Groq')
+def test_generate_summary_styles_english(mock_groq_class):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.return_value.choices[0].message.content = "Success"
+    mock_groq_class.return_value = mock_client
+    with patch.dict('os.environ', {'GROQ_API_KEY': 'mock_key'}):
+        script = [{"start_str": "00:00", "end_str": "00:05", "speaker": "A", "text": "Short note."}]
+        generate_summary(script, summary_style="Naukowy / Akademicki", language="Angielski")
+        prompt1 = mock_client.chat.completions.create.call_args[1]["messages"][0]["content"]
+        assert "Research Problem" in prompt1
+
+        generate_summary(script, summary_style="Luźna notatka (Casual)", language="Angielski")
+        prompt2 = mock_client.chat.completions.create.call_args[1]["messages"][0]["content"]
+        assert "What Was Discussed" in prompt2
+
+# --- 13. ROZSZERZONE TESTY EKSPORTU I WIZUALIZACJI ---
+
+def test_get_labels():
+    assert _get_labels("Polski")["txt_title"] == "RAPORT ZE SPOTKANIA (AI AUDIO)"
+    assert _get_labels("Angielski")["txt_title"] == "MEETING REPORT (AI AUDIO)"
+    assert _get_labels("en")["txt_title"] == "MEETING REPORT (AI AUDIO)"
+    assert _get_labels(None)["txt_title"] == "RAPORT ZE SPOTKANIA (AI AUDIO)"
+
+def test_generate_txt_report_modes(sample_transcript):
+    res_sum = generate_txt_report(sample_transcript, "Notatka", export_mode="Tylko podsumowanie")
+    assert "Notatka" in res_sum
+    assert "--- TRANSKRYPCJA ROZMOWY ---" not in res_sum
+
+    res_trans = generate_txt_report(sample_transcript, "Notatka", export_mode="Tylko transkrypcja")
+    assert "--- PODSUMOWANIE SPOTKANIA ---" not in res_trans
+    assert "SPEAKER_00: Cześć, zaczynamy." in res_trans
+
+    res_notime = generate_txt_report(sample_transcript, "Notatka", include_timestamps=False)
+    assert "[00:00 - 00:05]" not in res_notime
+
+def test_clean_txt_summary_comprehensive():
+    assert clean_txt_summary("") == ""
+    assert clean_txt_summary("### Nagłówek") == "Nagłówek"
+    assert clean_txt_summary("1. **Punkt 1**") == "1. Punkt 1"
+    assert clean_txt_summary("- __Podkreślenie__") == "- Podkreślenie"
+
+def test_format_pdf_line_comprehensive():
+    assert format_pdf_line("") == ""
+    assert format_pdf_line("   ") == ""
+    assert format_pdf_line("# Nagłówek") == "<b>Nagłówek</b>"
+    assert format_pdf_line("A & B < C > D") == "A &amp; B &lt; C &gt; D"
+    assert format_pdf_line("**Ważne:** Treść") == "<b>Ważne:</b> Treść"
+
+@patch('export_utils.SimpleDocTemplate')
+def test_generate_pdf_report_modes(mock_doc, sample_transcript):
+    with patch('export_utils.io.BytesIO') as mock_bio:
+        mock_bio.return_value.getvalue.return_value = b"%PDF"
+        res1 = generate_pdf_report(sample_transcript, "Notatka", export_mode="Tylko podsumowanie")
+        assert res1 == b"%PDF"
+        res2 = generate_pdf_report(sample_transcript, "Notatka", export_mode="Tylko transkrypcja")
+        assert res2 == b"%PDF"
+        res3 = generate_pdf_report(sample_transcript, "Notatka", include_timestamps=False)
+        assert res3 == b"%PDF"
+
+def test_get_speaker_colors_many_speakers():
+    speakers = [{"speaker": f"SPK_{i}"} for i in range(10)]
+    colors = get_speaker_colors(speakers)
+    assert len(colors) == 10
+    assert colors["SPK_0"] == colors["SPK_6"]
+
+@patch('visualization.sf.read', return_value=(np.zeros((100, 2)), 16000))
+def test_plot_diarization_waveform_stereo(mock_sf_read):
+    fig = plot_diarization_waveform("dummy.wav", [{"start": 0, "end": 1, "speaker": "SPK"}])
+    assert isinstance(fig, matplotlib.figure.Figure)
+

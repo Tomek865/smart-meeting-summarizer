@@ -1,5 +1,7 @@
 import os
 import time
+import torch
+import soundfile as sf
 import streamlit as st
 from audio_processing import prepare_dual_audio
 from transcription import load_whisper_model
@@ -49,7 +51,9 @@ def main():
         'summary_text': None,
         'summary_language': "Polski",
         'custom_vocab': "",
-        'speaker_names': {}
+        'speaker_names': {},
+        'audio_duration': None,
+        'timings': {}
     }
     for key, val in default_states.items():
         if key not in st.session_state:
@@ -57,6 +61,12 @@ def main():
 
     st.markdown('<h1 class="main-header">Meeting Assistant</h1>', unsafe_allow_html=True)
     st.markdown('<p class="sub-header">Automatyczna transkrypcja, rozpoznawanie mówców i generowanie notatek AI</p>', unsafe_allow_html=True)
+
+    if torch.cuda.is_available():
+        hw_label = f"GPU: {torch.cuda.get_device_name(0)} (CUDA / FP16) | LLM: Groq Cloud"
+    else:
+        hw_label = "CPU (INT8 — fallback, brak aktywnego CUDA) | LLM: Groq Cloud"
+    st.caption(f"Tryb obliczeniowy: {hw_label}")
 
     if "models_loaded" not in st.session_state:
         loading_screen = st.empty()
@@ -102,6 +112,8 @@ def main():
                         
                         st.session_state.diar_path = diar_path
                         st.session_state.trans_path = trans_path
+                        st.session_state.audio_duration = sf.info(diar_path).duration
+                        st.session_state.timings = {"prep_time": prep_time}
                         st.session_state.last_file_id = current_file_id
                         st.session_state.diarization_results = None
                         st.session_state.combined_script = None
@@ -149,6 +161,7 @@ def main():
                         num_speakers=num_speakers, min_speakers=1, max_speakers=5
                     )
                     diar_time = time.time() - start_diar
+                    st.session_state.timings["diar_time"] = diar_time
                     print(f"Diaryzacja zajęła: {diar_time:.2f} sekundy")
 
             if st.session_state.diarization_results:
@@ -204,7 +217,10 @@ def main():
                         whisper_model, 
                         custom_vocabulary=st.session_state.custom_vocab
                     )
+                    if torch.cuda.is_available():
+                        torch.cuda.synchronize()
                     trans_time = time.time() - start_trans
+                    st.session_state.timings["trans_time"] = trans_time
                     print(f"Transkrypcja zajęła: {trans_time:.2f} sekundy")
 
             if st.session_state.combined_script:
@@ -271,7 +287,15 @@ def main():
                         language=summary_language
                     )
                     sum_time = time.time() - start_sum
+                    st.session_state.timings["sum_time"] = sum_time
                     print(f"Generowanie podsumowania (LLM) zajęło: {sum_time:.2f} sekundy")
+                    t = st.session_state.timings
+                    total_t = sum(t.values())
+                    dur = st.session_state.audio_duration or 0.0
+                    rtf = total_t / dur if dur > 0 else 0.0
+                    print(f"\n=== BENCHMARK ({hw_label}) ===")
+                    print(f"Długość audio: {dur:.2f}s | DSP: {t.get('prep_time', 0):.2f}s | Diar: {t.get('diar_time', 0):.2f}s | Trans+Sync: {t.get('trans_time', 0):.2f}s | LLM: {t.get('sum_time', 0):.2f}s")
+                    print(f"Łącznie: {total_t:.2f}s | RTF: {rtf:.3f}\n")
             
             current_summary = st.session_state.get("summary_text")
             active_lang = st.session_state.get("summary_language", summary_language)
@@ -280,6 +304,22 @@ def main():
                 st.success("Notatka została wygenerowana i jest gotowa do eksportu.")
                 with st.expander("Pokaż treść wygenerowanej notatki AI", expanded=True):
                     st.markdown(current_summary)
+
+            if st.session_state.timings:
+                with st.expander("Statystyki czasu wykonania (Benchmark)", expanded=False):
+                    t = st.session_state.timings
+                    dur = st.session_state.audio_duration or 0.0
+                    total_t = sum(t.values())
+                    rtf = total_t / dur if dur > 0 else 0.0
+                    st.markdown(
+                        f"- **Urządzenie:** `{hw_label}`\n"
+                        f"- **Długość nagrania:** `{dur:.2f} s`\n"
+                        f"- **1. Dual-Track DSP:** `{t.get('prep_time', 0):.2f} s`\n"
+                        f"- **2. Diaryzacja (PyAnnote):** `{t.get('diar_time', 0):.2f} s`\n"
+                        f"- **3. Transkrypcja + Late Fusion (Whisper):** `{t.get('trans_time', 0):.2f} s`\n"
+                        f"- **4. Podsumowanie (Groq Cloud LLM):** `{t.get('sum_time', 0):.2f} s`\n"
+                        f"- **Łączny czas potoku:** `{total_t:.2f} s` (**RTF = {rtf:.3f}**)"
+                    )
 
             with st.container(border=True):
                 st.markdown('<div class="section-label">Pobieranie raportu</div>', unsafe_allow_html=True)
@@ -339,6 +379,8 @@ def main():
                     st.session_state.combined_script = None
                     st.session_state.summary_text = None
                     st.session_state.summary_language = "Polski"
+                    st.session_state.audio_duration = None
+                    st.session_state.timings = {}
                     st.rerun()
 
     st.markdown('<p class="footer-text">© 2026 Projekt Inżynierski</p>', unsafe_allow_html=True)

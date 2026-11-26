@@ -81,12 +81,6 @@ def clean_txt_summary(summary: str) -> str:
 
 
 def format_pdf_line(line: str) -> str:
-    """
-    Formatuje linię podsumowania dla ReportLab:
-    - zamienia markdown ** na tagi <b>...</b>
-    - usuwa zbędne gwiazdki ** otaczające całe punkty/zdania
-    - obsługuje punktatory i nagłówki
-    """
     clean_line = line.strip()
     if not clean_line:
         return ""
@@ -128,9 +122,6 @@ def format_pdf_line(line: str) -> str:
 
 
 def _register_polish_font():
-    """
-    Rejestruje czcionkę obsługującą polskie znaki z katalogu Windows Fonts.
-    """
     font_name = "Helvetica"
     bold_name = "Helvetica-Bold"
     

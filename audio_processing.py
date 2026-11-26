@@ -38,8 +38,8 @@ def prepare_dual_audio(uploaded_file):
     
     with open(input_path, "wb") as f:
         f.write(uploaded_file.getbuffer())
-        
-    audio = AudioSegment.from_file(input_path).set_channels(1).set_frame_rate(16000)
+
+    audio = AudioSegment.from_file(input_path).set_channels(1).set_frame_rate(16000).set_sample_width(2)
     rate = 16000
     samples = np.array(audio.get_array_of_samples(), dtype=np.float32) / 32768.0
     

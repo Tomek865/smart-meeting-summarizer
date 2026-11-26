@@ -9,6 +9,10 @@ from pyannote.audio import Pipeline
 load_dotenv()
 torch.set_num_threads(6)
 
+if torch.cuda.is_available():
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
 def format_time(seconds):
     """Pomocnicza funkcja do formatowania czasu w sekundach na MM:SS"""
     m, s = divmod(seconds, 60)
@@ -28,7 +32,13 @@ def load_diarization_model():
         "pyannote/speaker-diarization-3.1",
         token=hf_token
     )
-    pipeline.to(torch.device("cpu"))
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+        print(f"[PyAnnote] Ładowanie potoku na GPU: {torch.cuda.get_device_name(0)} (CUDA)")
+    else:
+        device = torch.device("cpu")
+        print("[PyAnnote] CUDA niedostępne — fallback na CPU")
+    pipeline.to(device)
     
     try:
         pipeline.segmentation_step = 0.35
@@ -76,6 +86,9 @@ def diarize_audio(audio_path, pipeline, num_speakers=None, min_speakers=1, max_s
             diarization = pipeline(audio_file, num_speakers=num_speakers)
         else:
             diarization = pipeline(audio_file, min_speakers=min_speakers, max_speakers=max_speakers)
+
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
         
     annotation = getattr(diarization, "speaker_diarization", diarization)
     
