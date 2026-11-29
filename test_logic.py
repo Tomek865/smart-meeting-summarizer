@@ -17,6 +17,8 @@ sys.modules['torch.types'] = MagicMock()
 sys.modules['torch.fft'] = MagicMock()
 
 sys.modules['torchvision'] = MagicMock()
+
+
 sys.modules['pyannote'] = MagicMock()
 sys.modules['pyannote.audio'] = MagicMock()
 sys.modules['faster_whisper'] = MagicMock()
@@ -153,6 +155,7 @@ def test_transcribe_full_audio_handles_faster_whisper():
         temperature=0.0,
         best_of=1,
         vad_filter=True,
+        word_timestamps=True,
         initial_prompt="Słownik"
     )
 
@@ -361,7 +364,9 @@ def test_load_diarization_model_success():
         mock_factory.return_value = mock_pipe
         res = load_diarization_model.__wrapped__()
         assert res is not None
-        assert mock_pipe.parameters.return_value['clustering']['threshold'] == 0.74
+        assert mock_pipe.segmentation_step == 0.20
+        assert mock_pipe.parameters.return_value['clustering']['threshold'] == 0.68
+        assert mock_pipe.parameters.return_value['clustering']['min_cluster_size'] == 6
 
 def test_diarize_audio_empty_result():
     mock_pipeline = MagicMock()
@@ -887,3 +892,77 @@ def test_plot_speaker_share_pie_chart_aggregates_speaker_durations():
     ax = fig.axes[0]
     pct_texts = [t.get_text() for t in ax.texts if "%" in t.get_text()]
     assert pct_texts == ["50.0%", "50.0%"]
+
+# --- 20. TESTY WORD TIMESTAMPS I MOWY RÓWNOLEGŁEJ ---
+
+def test_transcribe_full_audio_extracts_word_timestamps():
+    mock_model = MagicMock()
+    w1 = MagicMock(); w1.start, w1.end, w1.word = 0.0, 0.5, " Cześć,"
+    w2 = MagicMock(); w2.start, w2.end, w2.word = 0.6, 1.1, " zaczynamy."
+    w_empty = MagicMock(); w_empty.start, w_empty.end, w_empty.word = 1.1, 1.2, "  "
+    w_bad = MagicMock(); w_bad.start, w_bad.end, w_bad.word = "bad", None, " OK"
+    seg = MagicMock()
+    seg.words = [w1, w2, w_empty, w_bad]
+    mock_model.transcribe.return_value = ([seg], None)
+
+    res = transcribe_full_audio("dummy.wav", mock_model)
+    assert len(res) == 3
+    assert res[0] == {"start": 0.0, "end": 0.5, "text": "Cześć,"}
+    assert res[1] == {"start": 0.6, "end": 1.1, "text": "zaczynamy."}
+    assert res[2] == {"start": 0.0, "end": 0.0, "text": "OK"}
+
+def test_build_synchronized_transcript_word_level_catches_short_interjection():
+    diarization = [
+        {"start": 0.0, "end": 3.0, "speaker": "SPEAKER_00"},
+        {"start": 3.0, "end": 4.2, "speaker": "SPEAKER_01"},
+        {"start": 4.2, "end": 7.0, "speaker": "SPEAKER_00"},
+    ]
+    mock_whisper = MagicMock()
+    w1 = MagicMock(); w1.start, w1.end, w1.word = 0.5, 1.5, " Zrobimy"
+    w2 = MagicMock(); w2.start, w2.end, w2.word = 1.6, 2.8, " to jutro?"
+    w3 = MagicMock(); w3.start, w3.end, w3.word = 3.1, 3.5, " Tak,"
+    w4 = MagicMock(); w4.start, w4.end, w4.word = 3.6, 4.1, " jasne."
+    w5 = MagicMock(); w5.start, w5.end, w5.word = 4.5, 6.0, " Świetnie."
+    seg = MagicMock()
+    seg.words = [w1, w2, w3, w4, w5]
+    mock_whisper.transcribe.return_value = ([seg], None)
+
+    res = build_synchronized_transcript("dummy.wav", diarization, mock_whisper)
+    assert len(res) == 3
+    assert res[0]["speaker"] == "SPEAKER_00"
+    assert res[0]["text"] == "Zrobimy to jutro?"
+    assert res[1]["speaker"] == "SPEAKER_01"
+    assert res[1]["text"] == "Tak, jasne."
+    assert res[2]["speaker"] == "SPEAKER_00"
+    assert res[2]["text"] == "Świetnie."
+
+def test_build_synchronized_transcript_marks_parallel_speech():
+    diarization = [
+        {"start": 0.0, "end": 6.0, "speaker": "SPEAKER_00"},
+        {"start": 2.0, "end": 4.5, "speaker": "SPEAKER_01"},
+    ]
+    mock_whisper = MagicMock()
+    s1 = MagicMock(); s1.start, s1.end, s1.text, s1.words = 0.0, 1.8, " Spokojny początek.", None
+    s2 = MagicMock(); s2.start, s2.end, s2.text, s2.words = 2.2, 4.0, " Mówimy razem.", None
+    s3 = MagicMock(); s3.start, s3.end, s3.text, s3.words = 4.8, 5.8, " Czysta końcówka.", None
+    mock_whisper.transcribe.return_value = ([s1, s2, s3], None)
+
+    res = build_synchronized_transcript("dummy.wav", diarization, mock_whisper)
+    assert len(res) == 3
+    assert "[mowa równoległa]" not in res[0]["text"]
+    assert res[1]["text"].startswith("[mowa równoległa]")
+    assert "[mowa równoległa]" not in res[2]["text"]
+
+def test_build_synchronized_transcript_no_false_parallel_on_sequential_speakers():
+    diarization = [
+        {"start": 0.0, "end": 3.0, "speaker": "SPEAKER_00"},
+        {"start": 3.0, "end": 6.0, "speaker": "SPEAKER_01"},
+    ]
+    mock_whisper = MagicMock()
+    s1 = MagicMock(); s1.start, s1.end, s1.text, s1.words = 2.0, 5.0, " Sekwencyjna zmiana.", None
+    mock_whisper.transcribe.return_value = ([s1], None)
+
+    res = build_synchronized_transcript("dummy.wav", diarization, mock_whisper)
+    assert len(res) == 1
+    assert res[0]["speaker"] == "SPEAKER_01"
+    assert "[mowa równoległa]" not in res[0]["text"]

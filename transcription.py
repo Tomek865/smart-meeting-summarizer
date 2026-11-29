@@ -14,7 +14,8 @@ def load_whisper_model():
 
 def transcribe_full_audio(audio_path, model, custom_vocabulary=""):
     """
-    Przyjmuje cały plik audio na raz i wykonuje ciągłą transkrypcję (Late Fusion).
+    Przyjmuje cały plik audio na raz i wykonuje ciągłą transkrypcję (Late Fusion)
+    z obsługą znaczników czasu na poziomie słów (word_timestamps=True).
     Zwraca listę słowników: [{"start": float, "end": float, "text": str}, ...].
     """
     initial_prompt = custom_vocabulary.strip() if custom_vocabulary and custom_vocabulary.strip() else None
@@ -26,11 +27,33 @@ def transcribe_full_audio(audio_path, model, custom_vocabulary=""):
         temperature=0.0,
         best_of=1,
         vad_filter=True,
+        word_timestamps=True,
         initial_prompt=initial_prompt
     )
 
     transcript_segments = []
     for s in segments:
+        words = getattr(s, "words", None)
+        if isinstance(words, (list, tuple)) and len(words) > 0:
+            for w in words:
+                w_text = str(getattr(w, "word", "")).strip()
+                if not w_text:
+                    continue
+                try:
+                    w_start = float(w.start)
+                except (TypeError, ValueError):
+                    w_start = 0.0
+                try:
+                    w_end = float(w.end)
+                except (TypeError, ValueError):
+                    w_end = 0.0
+                transcript_segments.append({
+                    "start": w_start,
+                    "end": w_end,
+                    "text": w_text
+                })
+            continue
+
         text = s.text.strip()
         if text:
             try:

@@ -1,2 +1,4 @@
 [run]
-omit = app.py
+omit =
+    app.py
+    test_logic.py

@@ -31,21 +31,21 @@ def load_diarization_model():
     pipeline.to(torch.device("cpu"))
     
     try:
-        pipeline.segmentation_step = 0.35
+        pipeline.segmentation_step = 0.20
         pipeline.segmentation_batch_size = 32
         pipeline.embedding_batch_size = 32
         
         if hasattr(pipeline, "_segmentation"):
-            pipeline._segmentation.step = pipeline._segmentation.duration * 0.35
+            pipeline._segmentation.step = pipeline._segmentation.duration * 0.20
     except Exception as e:
         print(f"Informacja: Nie zmieniono parametrów step/batch: {e}")
 
     try:
         hparams = pipeline.parameters(instantiated=True)
         if "clustering" in hparams:
-            hparams["clustering"]["threshold"] = 0.74
+            hparams["clustering"]["threshold"] = 0.68
             if "min_cluster_size" in hparams["clustering"]:
-                hparams["clustering"]["min_cluster_size"] = 15
+                hparams["clustering"]["min_cluster_size"] = 6
         if "segmentation" in hparams and "min_duration_off" in hparams["segmentation"]:
             hparams["segmentation"]["min_duration_off"] = 0.1
         pipeline.instantiate(hparams)
