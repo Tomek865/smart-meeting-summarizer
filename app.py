@@ -66,7 +66,6 @@ def main():
         hw_label = f"GPU: {torch.cuda.get_device_name(0)} (CUDA / FP16) | LLM: Groq Cloud"
     else:
         hw_label = "CPU (INT8 — fallback, brak aktywnego CUDA) | LLM: Groq Cloud"
-    st.caption(f"Tryb obliczeniowy: {hw_label}")
 
     if "models_loaded" not in st.session_state:
         loading_screen = st.empty()

@@ -6,6 +6,11 @@ div[data-testid="collapsedControl"] {
     display: none !important;
 }
 
+.stApp {
+    background-color: #f8fafc;
+    color: #0f172a;
+}
+
 .block-container {
     max-width: 980px;
     padding-top: 2.2rem;
@@ -14,8 +19,8 @@ div[data-testid="collapsedControl"] {
 
 .main-header {
     text-align: center;
-    color: #f8fafc;
-    font-weight: 700;
+    color: #0f172a;
+    font-weight: 800;
     font-size: 2.1rem;
     margin-bottom: 4px;
     letter-spacing: -0.02em;
@@ -23,7 +28,8 @@ div[data-testid="collapsedControl"] {
 
 .sub-header {
     text-align: center;
-    color: #94a3b8;
+    color: #334155;
+    font-weight: 500;
     font-size: 15px;
     margin-bottom: 28px;
 }
@@ -40,59 +46,88 @@ div[data-testid="collapsedControl"] {
     text-align: center;
     padding: 11px 14px;
     border-radius: 8px;
-    background-color: #1e293b;
-    color: #64748b;
+    background-color: #e2e8f0;
+    color: #334155;
     font-weight: 600;
     font-size: 13.5px;
-    border: 1px solid #334155;
+    border: 1px solid #94a3b8;
     transition: all 0.2s ease;
 }
 
 .step-active {
     background-color: #4f46e5;
     color: #ffffff;
-    border: 1px solid #6366f1;
-    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);
+    border: 1px solid #3730a3;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.32);
 }
 
 .step-completed {
-    background-color: #0f172a;
-    color: #38bdf8;
-    border: 1px solid #0284c7;
+    background-color: #e0e7ff;
+    color: #1e1b4b;
+    border: 1px solid #6366f1;
 }
 
 .panel-title {
-    color: #f8fafc;
+    color: #0f172a;
     font-size: 1.25rem;
-    font-weight: 600;
+    font-weight: 700;
     margin-bottom: 4px;
 }
 
 .panel-subtitle {
-    color: #94a3b8;
+    color: #334155;
+    font-weight: 500;
     font-size: 0.9rem;
     margin-bottom: 20px;
 }
 
 .section-label {
-    color: #e2e8f0;
+    color: #0f172a;
     font-size: 0.95rem;
-    font-weight: 600;
+    font-weight: 700;
     margin-bottom: 12px;
     margin-top: 4px;
 }
 
 div[data-testid="stVerticalBlockBorderWrapper"] {
     border-radius: 12px !important;
-    border-color: #334155 !important;
-    background-color: rgba(15, 23, 42, 0.45);
+    border-color: #cbd5e1 !important;
+    background-color: #ffffff;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
     padding: 6px;
+}
+
+/* Wyższy kontrast natywnych etykiet, opisów, expanderów i checkboxów Streamlit */
+[data-testid="stWidgetLabel"] p,
+[data-testid="stCheckbox"] p,
+[data-testid="stRadio"] p {
+    color: #0f172a !important;
+    font-weight: 500 !important;
+}
+
+[data-testid="stCaptionContainer"],
+[data-testid="stCaptionContainer"] p {
+    color: #334155 !important;
+    opacity: 1 !important;
+    font-weight: 500 !important;
+}
+
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] summary p {
+    color: #0f172a !important;
+    font-weight: 600 !important;
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: #475569 !important;
+    opacity: 1 !important;
 }
 
 div.stButton>button[kind="primary"],
 div.stDownloadButton>button[kind="primary"] {
-    background: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%);
-    color: white;
+    background: linear-gradient(135deg, #4338ca 0%, #2563eb 100%);
+    color: #ffffff;
     border: none;
     border-radius: 8px;
     padding: 10px 20px;
@@ -101,34 +136,47 @@ div.stDownloadButton>button[kind="primary"] {
     transition: all 0.2s ease;
 }
 
+div.stButton>button[kind="primary"] p,
+div.stDownloadButton>button[kind="primary"] p {
+    color: #ffffff !important;
+    font-weight: 600 !important;
+}
+
 div.stButton>button[kind="primary"]:hover,
 div.stDownloadButton>button[kind="primary"]:hover {
-    background: linear-gradient(135deg, #4338ca 0%, #2563eb 100%);
-    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+    background: linear-gradient(135deg, #3730a3 0%, #1d4ed8 100%);
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
 }
 
 div.stButton>button[kind="secondary"],
 div.stDownloadButton>button[kind="secondary"] {
-    background-color: #1e293b;
-    color: #e2e8f0;
-    border: 1px solid #475569;
+    background-color: #f1f5f9;
+    color: #0f172a;
+    border: 1px solid #94a3b8;
     border-radius: 8px;
     padding: 10px 20px;
-    font-weight: 500;
+    font-weight: 600;
     min-height: 42px;
     transition: all 0.2s ease;
 }
 
+div.stButton>button[kind="secondary"] p,
+div.stDownloadButton>button[kind="secondary"] p {
+    color: #0f172a !important;
+    font-weight: 600 !important;
+}
+
 div.stButton>button[kind="secondary"]:hover,
 div.stDownloadButton>button[kind="secondary"]:hover {
-    background-color: #334155;
+    background-color: #e2e8f0;
     border-color: #64748b;
-    color: #ffffff;
+    color: #020617;
 }
 
 .footer-text {
     text-align: center;
     color: #475569;
+    font-weight: 500;
     font-size: 13px;
     margin-top: 40px;
 }
@@ -143,20 +191,21 @@ div.stDownloadButton>button[kind="secondary"]:hover {
 }
 
 .loading-title {
-    color: #e2e8f0;
+    color: #0f172a;
     margin-top: 25px;
-    font-weight: 600;
+    font-weight: 700;
     font-size: 1.5rem;
 }
 
 .loading-subtitle {
-    color: #94a3b8;
+    color: #334155;
+    font-weight: 500;
     font-size: 15px;
 }
 
 .custom-loader {
-    border: 6px solid #1e293b;
-    border-top: 6px solid #4f46e5;
+    border: 6px solid #cbd5e1;
+    border-top: 6px solid #4338ca;
     border-radius: 50%;
     width: 75px;
     height: 75px;
