@@ -36,7 +36,7 @@ def render_stepper(current_step):
     st.markdown(html, unsafe_allow_html=True)
 
 def main():
-    st.set_page_config(page_title="Meeting Assistant", layout="wide", initial_sidebar_state="collapsed")
+    st.set_page_config(page_title="Meeting Summarizer", layout="wide", initial_sidebar_state="collapsed")
     load_css("style.css")
 
     default_states = {
@@ -59,7 +59,7 @@ def main():
         if key not in st.session_state:
             st.session_state[key] = val
 
-    st.markdown('<h1 class="main-header">Meeting Assistant</h1>', unsafe_allow_html=True)
+    st.markdown('<h1 class="main-header">Meeting Summarizer</h1>', unsafe_allow_html=True)
     st.markdown('<p class="sub-header">Automatyczna transkrypcja, rozpoznawanie mówców i generowanie notatek AI</p>', unsafe_allow_html=True)
 
     if torch.cuda.is_available():
